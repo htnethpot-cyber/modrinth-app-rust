@@ -340,13 +340,16 @@ useQuery({
 	refetchOnWindowFocus: false,
 	refetchOnReconnect: false,
 })
+const ADS_DISABLED = true
 const hasPlus = computed(
 	() =>
 		!!credentials.value?.user &&
 		(hasMidasBadge(credentials.value.user) ||
 			hasActivePride26Midas(authenticatedModrinthUser.value?.campaigns?.pride_26)),
 )
-const { width: sidebarWidth, animatedWidth: animatedSidebarWidth } = useSidebarSize(hasPlus)
+const { width: sidebarWidth, animatedWidth: animatedSidebarWidth } = useSidebarSize(
+	computed(() => ADS_DISABLED || hasPlus.value),
+)
 const sidebarWidthPx = computed(() => `${animatedSidebarWidth.value}px`)
 const offline = ref(!navigator.onLine)
 window.addEventListener('offline', () => {
@@ -357,9 +360,16 @@ window.addEventListener('online', () => {
 })
 
 const showAd = computed(
-	() => sidebarVisible.value && !hasPlus.value && credentials.value !== undefined && !offline.value,
+	() =>
+		!ADS_DISABLED &&
+		sidebarVisible.value &&
+		!hasPlus.value &&
+		credentials.value !== undefined &&
+		!offline.value,
 )
-const adConsentAvailable = computed(() => credentials.value !== undefined && !hasPlus.value)
+const adConsentAvailable = computed(
+	() => !ADS_DISABLED && credentials.value !== undefined && !hasPlus.value,
+)
 providePageContext({
 	hierarchicalSidebarAvailable: ref(true),
 	showAds: showAd,
