@@ -83,13 +83,19 @@
 				<div ref="contentHeaderTarget" />
 			</Collapsible>
 		</div>
-		<div :class="['px-6 pb-6', { 'flex flex-1 flex-col': isFillRender }]">
+		<div
+			:class="[
+				'px-6 pb-6',
+				{ 'flex flex-1 flex-col': isFillRender, 'instance-switch-in': switchAnimating },
+			]"
+			@animationend="switchAnimating = false"
+		>
 			<RouterView v-slot="{ Component }">
 				<template v-if="Component">
 					<Suspense
 						:key="instance.id"
 						@pending="subpagePending = true"
-						@resolve="subpagePending = false"
+						@resolve="onSubpageResolve"
 					>
 						<component :is="Component" />
 					</Suspense>
@@ -349,8 +355,8 @@ async function ensureCriticalInstanceData(targetInstanceId: string) {
 	await Promise.all([
 		queryClient.ensureQueryData(instanceDetailQueryOptions(targetInstanceId)),
 		ensureCriticalContent(targetInstanceId),
-		prefetchLinkedContentCounts(targetInstanceId),
 	])
+	void prefetchLinkedContentCounts(targetInstanceId).catch(() => {})
 }
 
 function isUnmanagedInstanceError(error: unknown) {
@@ -396,6 +402,16 @@ const loading = ref(false)
 const instanceLaunch = injectInstanceLaunchState()
 const checkingSharedInstanceLaunch = ref(false)
 const subpagePending = ref(false)
+const switchAnimating = ref(false)
+let lastResolvedInstanceId: string | null = null
+
+function onSubpageResolve() {
+	subpagePending.value = false
+	if (lastResolvedInstanceId && lastResolvedInstanceId !== instanceId.value) {
+		switchAnimating.value = true
+	}
+	lastResolvedInstanceId = instanceId.value
+}
 const stopping = ref(false)
 const serverOfflineModal = ref<InstanceType<typeof ConfirmModal>>()
 const pendingOfflineLaunch = ref<{ instanceId: string; address?: string } | null>(null)
@@ -972,3 +988,27 @@ onUnmounted(() => {
 	}
 })
 </script>
+
+<style scoped>
+.instance-switch-in {
+	animation: instance-switch-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes instance-switch-in {
+	from {
+		opacity: 0;
+		transform: translateY(8px);
+	}
+
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.instance-switch-in {
+		animation: none;
+	}
+}
+</style>

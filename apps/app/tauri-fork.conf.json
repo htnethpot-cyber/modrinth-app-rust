@@ -1,0 +1,24 @@
+{
+	"bundle": {
+		"createUpdaterArtifacts": true
+	},
+	"app": {
+		"security": {
+			"capabilities": ["ads", "core", "plugins", "updater"]
+		}
+	},
+	"build": {
+		"features": ["updater"]
+	},
+	"plugins": {
+		"updater": {
+			"pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEI1ODEzMkU0MUVERDA4OUMKUldTY0NOMGU1REtCdFNHcGhIK3Znck5FRVdPRU9QejVwbHZXN3BqN1g2L3ZuUTJKc1cxdEZZbHUK",
+			"endpoints": [
+				"https://github.com/htnethpot-cyber/modrinth-app-rust/releases/latest/download/latest.json"
+			],
+			"windows": {
+				"installMode": "quiet"
+			}
+		}
+	}
+}

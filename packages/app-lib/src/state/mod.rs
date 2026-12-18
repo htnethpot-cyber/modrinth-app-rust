@@ -354,19 +354,21 @@ impl State {
         )
         .await?;
 
-        let presence = Presence::init()?;
-
-        let analytics = app_analytics::init(&pool, settings.telemetry).await;
-
-        tracing::info!("Initializing file watcher");
-        let file_watcher = instances::watcher::init_watcher().await?;
-
-        let process_manager = ProcessManager::new();
-
-        let sandbox_env = SandboxEnv::new().await.map_err(|error| {
+        tracing::info!("Initializing presence, analytics, file watcher and sandbox");
+        let (presence, analytics, file_watcher, sandbox_env) = tokio::join!(
+            async { Presence::init() },
+            app_analytics::init(&pool, settings.telemetry),
+            instances::watcher::init_watcher(),
+            SandboxEnv::new(),
+        );
+        let presence = presence?;
+        let file_watcher = file_watcher?;
+        let sandbox_env = sandbox_env.map_err(|error| {
             tracing::error!("Failed to set up sandboxing: {error:?}");
             format!("{error:#}")
         });
+
+        let process_manager = ProcessManager::new();
         let sandbox_env_noop = SandboxEnv::noop();
 
         Ok(Arc::new(Self {

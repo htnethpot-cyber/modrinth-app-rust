@@ -707,7 +707,16 @@ function handleAdsConsentRequired(required) {
 async function setupApp() {
 	const startupCredentials = traceStartupStep('Refresh startup credentials', fetchCredentials)
 	tags.initialize()
-	await traceStartupStep('Initialize onboarding checklist', () => onboardingChecklist.initialize())
+	const onboardingReady = traceStartupStep('Initialize onboarding checklist', () =>
+		onboardingChecklist.initialize(),
+	)
+	const windowStateReady = Promise.all([
+		traceStartupStep('Read window maximized state', () => getCurrentWindow().isMaximized()),
+		traceStartupStep('Read window fullscreen state', () => getCurrentWindow().isFullscreen()),
+		traceStartupStep('Read operating system', getOS),
+		traceStartupStep('Read development mode', isDev),
+		traceStartupStep('Read app version', getVersion),
+	])
 
 	const {
 		native_decorations,
@@ -751,16 +760,11 @@ async function setupApp() {
 
 	appSettings.appZoom = app_zoom
 	Object.assign(appSettings.featureFlags, feature_flags)
-	isMaximized.value = await traceStartupStep('Read window maximized state', () =>
-		getCurrentWindow().isMaximized(),
-	)
-	isFullscreen.value = await traceStartupStep('Read window fullscreen state', () =>
-		getCurrentWindow().isFullscreen(),
-	)
-	os.value = await traceStartupStep('Read operating system', getOS)
-	const dev = await traceStartupStep('Read development mode', isDev)
+	const [maximized, fullscreen, osName, dev, version] = await windowStateReady
+	isMaximized.value = maximized
+	isFullscreen.value = fullscreen
+	os.value = osName
 	isDevEnvironment.value = dev
-	const version = await traceStartupStep('Read app version', getVersion)
 	appSettings.nativeDecorations = native_decorations
 	if (os.value !== 'MacOS') {
 		await traceStartupStep('Apply window decorations', () =>
@@ -795,7 +799,7 @@ async function setupApp() {
 	appSettings.friendsPendingCollapsed = friends_pending_collapsed
 	appSettings.friendsRequestsCollapsed = friends_requests_collapsed
 	appSettings.devMode = developer_mode
-	await startupCredentials
+	await Promise.all([startupCredentials, onboardingReady])
 	stateInitialized.value = true
 	debugStartup('App state initialized')
 	await traceStartupStep('Render initialized app', nextTick)

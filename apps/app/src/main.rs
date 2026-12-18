@@ -14,6 +14,15 @@ use theseus::prelude::*;
 
 mod api;
 
+static PROCESS_START: std::sync::OnceLock<std::time::Instant> =
+    std::sync::OnceLock::new();
+
+fn startup_elapsed_ms() -> u64 {
+    PROCESS_START
+        .get()
+        .map_or(0, |start| start.elapsed().as_millis() as u64)
+}
+
 #[cfg(target_os = "macos")]
 mod macos;
 
@@ -29,11 +38,19 @@ async fn initialize_state(
     app: tauri::AppHandle,
     events: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
 ) -> api::Result<()> {
+    tracing::info!(
+        elapsed_ms = startup_elapsed_ms(),
+        "startup timing: backend initialization requested"
+    );
     tracing::info!("Initializing app event state...");
     theseus::EventState::init(app.clone(), events).await?;
 
     tracing::info!("Initializing app state...");
     State::init(app.config().identifier.clone()).await?;
+    tracing::info!(
+        elapsed_ms = startup_elapsed_ms(),
+        "startup timing: backend state ready"
+    );
 
     let state = State::get().await?;
     app.asset_protocol_scope()
@@ -60,6 +77,10 @@ async fn initialize_state(
 #[tracing::instrument(skip_all)]
 #[tauri::command]
 fn show_window(app: tauri::AppHandle) {
+    tracing::info!(
+        elapsed_ms = startup_elapsed_ms(),
+        "startup timing: frontend mounted, showing window"
+    );
     let win = app.get_window("main").unwrap();
     if let Err(e) = win.show() {
         DialogBuilder::message()
@@ -123,6 +144,8 @@ async fn set_restart_after_pending_update(
 // if Tauri app is called with arguments, then those arguments will be treated as commands
 // ie: deep links or filepaths for .mrpacks
 fn main() {
+    let _ = PROCESS_START.set(std::time::Instant::now());
+
     match modrinth_sandbox::helper::run_default() {
         Ok(true) => return,
         Ok(false) => {}

@@ -661,10 +661,17 @@ pub async fn instance_get_content_items(
     instance_id: &str,
     cache_behaviour: Option<CacheBehaviour>,
 ) -> Result<Vec<ContentItem>> {
-    Ok(
+    let started = std::time::Instant::now();
+    let items =
         theseus::instance::get_content_items(instance_id, cache_behaviour)
-            .await?,
-    )
+            .await?;
+    tracing::info!(
+        instance_id,
+        items = items.len(),
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "instance timing: content items read"
+    );
+    Ok(items)
 }
 
 #[tauri::command]

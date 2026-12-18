@@ -1014,6 +1014,7 @@ pub async fn launch_minecraft(
     mut quick_play_type: QuickPlayType,
     state: &Arc<State>,
 ) -> crate::Result<ProcessMetadata> {
+    let launch_started = std::time::Instant::now();
     let instance = &context.instance;
     let content_set = &context.applied_content_set;
 
@@ -1102,25 +1103,35 @@ pub async fn launch_minecraft(
         }
     }
 
-    let _ = download_log_config(state, &version_info, None, false, None)
-        .await
-        .context("downloading log config")?;
-
-    let java_version = get_java_version_from_launch_context(
-        context,
-        &version_info,
-        &state.pool,
-    )
-    .await?
-    .ok_or(ErrorKind::LauncherError(
-        "missing correct java installation".to_string(),
-    ))?;
-
-    // Test jre version
-    let java_version =
-        crate::api::jre::check_jre(java_version.path.clone().into())
+    let log_config = async {
+        let _ = download_log_config(state, &version_info, None, false, None)
             .await
-            .context(format!("checking Java at {}", java_version.path))?;
+            .context("downloading log config")?;
+        crate::Result::Ok(())
+    };
+    let java_check = async {
+        let java_version = get_java_version_from_launch_context(
+            context,
+            &version_info,
+            &state.pool,
+        )
+        .await?
+        .ok_or(ErrorKind::LauncherError(
+            "missing correct java installation".to_string(),
+        ))?;
+
+        let java_version =
+            crate::api::jre::check_jre(java_version.path.clone().into())
+                .await
+                .context(format!("checking Java at {}", java_version.path))?;
+        crate::Result::Ok(java_version)
+    };
+    let ((), java_version) = tokio::try_join!(log_config, java_check)?;
+    tracing::info!(
+        instance_id = %instance.id,
+        elapsed_ms = launch_started.elapsed().as_millis() as u64,
+        "launch timing: version info and Java resolved"
+    );
 
     let client_path = state
         .directories
@@ -1218,21 +1229,26 @@ pub async fn launch_minecraft(
     }
 
     let launcher_files_dir = state.directories.launcher_files_dir();
-    let main_class_path = tokio::task::spawn_blocking(move || {
-        modrinth_sandbox::minecraft::create_launcher_jar(
-            &launcher_files_dir,
-            "theseus",
-            include_bytes!(concat!(env!("JAVA_JARS_DIR"), "/theseus.jar")),
-        )
-    })
-    .await?
-    .map_err(|error| {
-        crate::ErrorKind::LauncherError(format!(
-            "Could not create launcher JAR: {error:#}"
-        ))
-    })?;
-
-    let rpc_server = RpcServerBuilder::new().launch().await?;
+    let launcher_jar = async move {
+        let main_class_path = tokio::task::spawn_blocking(move || {
+            modrinth_sandbox::minecraft::create_launcher_jar(
+                &launcher_files_dir,
+                "theseus",
+                include_bytes!(concat!(env!("JAVA_JARS_DIR"), "/theseus.jar")),
+            )
+        })
+        .await?
+        .map_err(|error| {
+            crate::ErrorKind::LauncherError(format!(
+                "Could not create launcher JAR: {error:#}"
+            ))
+        })?;
+        crate::Result::Ok(main_class_path)
+    };
+    let rpc_launch =
+        async { crate::Result::Ok(RpcServerBuilder::new().launch().await?) };
+    let (main_class_path, rpc_server) =
+        tokio::try_join!(launcher_jar, rpc_launch)?;
 
     let libraries_dir = state.directories.libraries_dir();
     let mut classpath = vec![client_path];
@@ -1334,6 +1350,11 @@ pub async fn launch_minecraft(
     }
     let sandbox_env = sandbox::select_env(state, sandboxed)?;
     tracing::info!(instance_id = %instance.id, sandboxed, "Resolved sandbox for launch");
+    tracing::info!(
+        instance_id = %instance.id,
+        elapsed_ms = launch_started.elapsed().as_millis() as u64,
+        "launch timing: options, content sync and recovery done"
+    );
 
     let profile = credentials.maybe_online_profile().await;
     let sandbox_session = sandbox::prepare_session(
@@ -1404,17 +1425,30 @@ pub async fn launch_minecraft(
         }
     }
 
-    let _ = state
-        .presence
-        .discord_rpc
-        .set_activity(&format!("Playing {}", instance.name), true, &state.pool)
-        .await;
+    let presence_state = Arc::clone(state);
+    let presence_name = instance.name.clone();
+    tokio::spawn(async move {
+        let _ = presence_state
+            .presence
+            .discord_rpc
+            .set_activity(
+                &format!("Playing {presence_name}"),
+                true,
+                &presence_state.pool,
+            )
+            .await;
+        let _ = presence_state
+            .presence
+            .friends_socket
+            .update_status(Some(presence_name))
+            .await;
+    });
 
-    let _ = state
-        .presence
-        .friends_socket
-        .update_status(Some(instance.name.clone()))
-        .await;
+    tracing::info!(
+        instance_id = %instance.id,
+        elapsed_ms = launch_started.elapsed().as_millis() as u64,
+        "launch timing: ready to spawn the game process"
+    );
 
     // Create Minecraft child by inserting it into the state
     // This also spawns the process and prepares the subsequent processes

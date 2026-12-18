@@ -247,6 +247,19 @@ pub async fn check_java_at_filepaths(
         .await
 }
 
+type JavaCheckKey = (PathBuf, u64, Option<std::time::SystemTime>);
+
+/// Results of successful Java checks, keyed by the executable's path, size and
+/// modification time so a replaced or updated Java is checked again.
+fn java_check_cache()
+-> std::sync::MutexGuard<'static, std::collections::HashMap<JavaCheckKey, JavaVersion>>
+{
+    static CACHE: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<JavaCheckKey, JavaVersion>>,
+    > = std::sync::LazyLock::new(Default::default);
+    CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 // For example filepath 'path', attempt to resolve it and get a Java version at this path
 // If no such path exists, or no such valid java at this path exists, returns None
 #[tracing::instrument]
@@ -267,19 +280,27 @@ pub async fn check_java_at_filepath(path: &Path) -> crate::Result<JavaVersion> {
         path
     };
 
-    if !java.exists() {
+    let Ok(metadata) = std::fs::metadata(&java) else {
         return Err(JREError::NoExecutable(java).into());
     };
+    let cache_key = (java.clone(), metadata.len(), metadata.modified().ok());
+    if let Some(cached) = java_check_cache().get(&cache_key) {
+        return Ok(cached.clone());
+    }
 
     let (_temp, file_path) =
         get_resource_file!(env "JAVA_JARS_DIR" / "theseus.jar")?;
 
-    let output = Command::new(&java)
-        .arg("-cp")
-        .arg(file_path)
-        .arg("com.modrinth.theseus.JavaInfo")
-        .env_remove("_JAVA_OPTIONS")
-        .output()?;
+    let java_for_check = java.clone();
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(&java_for_check)
+            .arg("-cp")
+            .arg(file_path)
+            .arg("com.modrinth.theseus.JavaInfo")
+            .env_remove("_JAVA_OPTIONS")
+            .output()
+    })
+    .await??;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
 
@@ -304,12 +325,14 @@ pub async fn check_java_at_filepath(path: &Path) -> crate::Result<JavaVersion> {
     {
         if let Ok(version) = extract_java_version(version) {
             let path = java.to_string_lossy().to_string();
-            return Ok(JavaVersion {
+            let checked = JavaVersion {
                 parsed_version: version,
                 path,
                 version: version.to_string(),
                 architecture: arch.to_string(),
-            });
+            };
+            java_check_cache().insert(cache_key, checked.clone());
+            return Ok(checked);
         }
 
         return Err(JREError::InvalidJREVersion(version.to_owned()).into());

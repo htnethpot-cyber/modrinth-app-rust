@@ -1,12 +1,16 @@
 import 'overlayscrollbars/overlayscrollbars.css'
 
 import { installTooltipDirective } from '@modrinth/ui'
-import { focusManager, VueQueryPlugin } from '@tanstack/vue-query'
+import { focusManager, useQueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createApp } from 'vue'
 
 import App from '@/App.vue'
 import { setupMarkdownYoutubeEmbeds } from '@/app/runtime/markdown-youtube-embeds'
+import {
+	setupInstanceHoverPrefetch,
+	warmInstanceNavigation,
+} from '@/app/runtime/prefetch-instances'
 import { overlayScrollbarsDirective } from '@/directives/overlayScrollbars'
 import { setupErrorReporting } from '@/helpers/error-reporting'
 import { debugStartup, traceStartupStep } from '@/helpers/startup-debug'
@@ -25,6 +29,9 @@ focusManager.setEventListener((setFocused) => {
 })
 
 app.use(VueQueryPlugin)
+const queryClient = app.runWithContext(() => useQueryClient())
+setupInstanceHoverPrefetch(queryClient)
+warmInstanceNavigation(queryClient)
 app.use(router)
 if (import.meta.env.DEV) {
 	void traceStartupStep('Initial router readiness', () => router.isReady()).catch(() => {})

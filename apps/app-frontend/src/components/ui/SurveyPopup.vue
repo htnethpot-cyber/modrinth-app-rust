@@ -26,6 +26,30 @@ type TallyApi = {
 
 const tallyWindow = window as Window & { Tally?: TallyApi }
 
+const TALLY_SCRIPT_URL = 'https://tally.so/widgets/embed.js'
+let tallyScriptLoading: Promise<void> | null = null
+
+/**
+ * Loads the Tally embed script the first time a survey is shown, so it is not
+ * requested on every app start.
+ */
+function loadTallyScript(): Promise<void> {
+	if (tallyWindow.Tally) return Promise.resolve()
+	tallyScriptLoading ??= new Promise<void>((resolve, reject) => {
+		const script = document.createElement('script')
+		script.src = TALLY_SCRIPT_URL
+		script.async = true
+		script.onload = () => resolve()
+		script.onerror = () => {
+			tallyScriptLoading = null
+			script.remove()
+			reject(new Error('Tally script failed to load'))
+		}
+		document.head.appendChild(script)
+	})
+	return tallyScriptLoading
+}
+
 const { formatMessage } = useVIntl()
 const { handleError } = injectNotificationManager()
 
@@ -105,6 +129,7 @@ async function openSurvey() {
 	try {
 		await take_ads_window_hold()
 		adsWindowHold = true
+		await loadTallyScript().catch((e) => console.warn('Could not load the Tally script:', e))
 		if (tallyWindow.Tally?.openPopup) {
 			console.info(`Opening Tally popup for user survey (form ID: ${formId})`)
 			dismissSurvey()
